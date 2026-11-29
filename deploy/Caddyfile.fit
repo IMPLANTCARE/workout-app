@@ -1,0 +1,14 @@
+fit.implantcare.online {
+	encode gzip
+	@hidden path /.git /.git/* /server/* /deploy/* /docs/*
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle @hidden {
+		respond 404
+	}
+	handle {
+		root * /var/www/fit
+		file_server
+	}
+}

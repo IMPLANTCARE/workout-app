@@ -126,7 +126,7 @@ function defaultData() {
   const ex = (name, type, target, perSide = false) => ({ id: uid(), name, type, target, perSide, note: '' });
   return {
     v: 1,
-    program: { blocks: [
+    program: { updatedAt: 0, blocks: [
       { id: uid(), name: 'Блок A', rounds: 5, exercises: [
         ex('Ягодичный мост на одну ногу', 'reps', 15, true),
         ex('Тяга носочков вперёд-назад', 'reps', 20),
@@ -141,11 +141,23 @@ function defaultData() {
   };
 }
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.program && Array.isArray(d.program.blocks)) { d.sessions = d.sessions || []; return d; } } catch (e) {}
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.program && Array.isArray(d.program.blocks)) {
+    d.sessions = d.sessions || [];
+    // данные из первой версии: программа уже своя, пусть она важнее программы по умолчанию на новом устройстве
+    if (d.program.updatedAt == null) d.program.updatedAt = 1;
+    return d; } } catch (e) {}
   return defaultData();
 }
 let data = load();
-function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }
+const progSig = () => { const { updatedAt, ...rest } = data.program; return JSON.stringify(rest); };
+let progSigSaved = progSig(), saveWarned = false;
+function save() {
+  const ps = progSig();
+  if (ps !== progSigSaved) { data.program.updatedAt = Date.now(); progSigSaved = ps; }
+  try { localStorage.setItem(KEY, JSON.stringify(data)); saveWarned = false; }
+  catch (e) { if (!saveWarned) { saveWarned = true; setTimeout(() => toast('Не получилось сохранить на телефоне. Проверь, не включён ли частный режим'), 0); } }
+  if (typeof syncChanged === 'function') syncChanged();
+}
 
 let ui = { screen: data.active ? 'workout' : 'home', blockId: null, exId: null, confirmEnd: false, confirmDel: null, lastSessionId: null, toast: '' };
 let toastTimer = null;
@@ -227,7 +239,7 @@ function advance() {
 function goBack() { const a = data.active; if (a && a.stepIdx > 0) { a.stepIdx--; a.timer = null; save(); render(); } }
 function finishWorkout() {
   const a = data.active;
-  const s = { id: uid(), date: dkey(Date.now()), start: a.startedAt, end: Date.now(), blocksDone: a.blocksDone, blocksTotal: nonEmpty().length, pain: null };
+  const s = { id: uid(), date: dkey(Date.now()), start: a.startedAt, end: Date.now(), blocksDone: a.blocksDone, blocksTotal: nonEmpty().length, pain: null, updatedAt: Date.now() };
   data.active = null; releaseWake(); stopTick();
   if (s.blocksDone > 0) { data.sessions.push(s); ui.lastSessionId = s.id; ui.screen = 'finish'; }
   else ui.screen = 'home';
@@ -296,6 +308,7 @@ function vHome() {
       <div class="muted" style="font-size:14px">Рекорд: ${best} ${plural(best, ['день', 'дня', 'дней'])}</div>
     </div>
     ${hint}
+    ${sync.token ? '' : '<button class="pill" style="border:0;text-align:left;font:inherit" data-a="nav" data-to="program">Подключи сервер, чтобы данные не пропали →</button>'}
     <div style="display:flex;flex-direction:column;gap:10px">
       <div class="small muted">Последние 12 недель · за 30 дней: ${last30}</div>
       <div class="grid" role="img" aria-label="Календарь тренировок за 12 недель">${cells}</div>
@@ -438,7 +451,7 @@ function vProgram() {
     <button style="height:56px;border-radius:16px;border:2px dashed var(--surface2);background:none;font-weight:600" data-a="addBlock">+ Добавить блок</button>
     <div class="spacer"></div>
     <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap"><button class="ghost" data-a="export">Экспорт данных</button><button class="ghost" data-a="copyData">Копировать</button><button class="ghost" data-a="import">Импорт</button></div>
-    <div class="small muted" style="text-align:center">Изменения сохраняются сразу</div>
+    ${vSync()}
   </main></div>`;
 }
 function vExercise() {
@@ -517,7 +530,7 @@ const actions = {
   askEnd: () => { ui.confirmEnd = true; },
   closeSheet: (d, ev) => { if (ev.target.closest('.sheet') && ev.target.dataset.a !== 'closeSheet') return false; ui.confirmEnd = false; },
   endNow: () => { finishWorkout(); return false; },
-  pain: d => { const s = data.sessions.find(s => s.id === ui.lastSessionId); if (s) { s.pain = s.pain === +d.n ? null : +d.n; save(); } },
+  pain: d => { const s = data.sessions.find(s => s.id === ui.lastSessionId); if (s) { s.pain = s.pain === +d.n ? null : +d.n; s.updatedAt = Date.now(); save(); } },
   rounds: d => { const b = blocks().find(b => b.id === d.b); b.rounds = Math.min(20, Math.max(1, b.rounds + +d.d)); save(); },
   addBlock: () => { const letter = String.fromCharCode(65 + blocks().length % 26); const b = { id: uid(), name: 'Блок ' + letter, rounds: 5, exercises: [] }; blocks().push(b); save(); },
   moveBlock: d => { const bl = blocks(), i = bl.findIndex(b => b.id === d.b), j = i + +d.d; if (j < 0 || j >= bl.length || data.active) { if (data.active) toast('Нельзя двигать блоки во время тренировки'); return; } [bl[i], bl[j]] = [bl[j], bl[i]]; save(); },
@@ -564,6 +577,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target, f = t.dataset && t.dataset.f; if (!f) return;
+  if (f === 'syncPass') { ui.syncPass = t.value; return; }
   if (f === 'blockName') { const b = blocks().find(b => b.id === t.dataset.b); if (b) b.name = t.value; }
   else { const { e } = findEx(); if (!e) return;
     if (f === 'exName') e.name = t.value;
@@ -579,15 +593,140 @@ document.getElementById('importFile').addEventListener('change', ev => {
       const d = JSON.parse(r.result);
       if (!d || !d.program || !Array.isArray(d.program.blocks)) throw new Error('bad');
       d.sessions = Array.isArray(d.sessions) ? d.sessions : []; d.active = null;
-      data = d; save(); ui.screen = 'home'; toast('Данные загружены');
+      d.program.updatedAt = Date.now(); data = d; progSigSaved = progSig(); save(); ui.screen = 'home'; toast('Данные загружены');
     } catch (e) { toast('Не получилось прочитать файл'); }
     ev.target.value = '';
   };
   r.readAsText(file);
 });
 
+// ---------- синхронизация с сервером ----------
+const SYNC_KEY = 'spina-sync';
+function loadSync() { try { return { token: null, rev: null, dirty: false, okAt: 0, ...JSON.parse(localStorage.getItem(SYNC_KEY) || '{}') }; } catch (e) { return { token: null, rev: null, dirty: false, okAt: 0 }; } }
+let sync = loadSync();
+function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) {} }
+ui.sync = sync.token ? (sync.dirty ? 'pending' : 'ok') : 'off';
+ui.syncPass = '';
+const byStart = (a, b) => (a.start - b.start) || (a.id < b.id ? -1 : 1);
+const sigOf = d => JSON.stringify({ p: d.program, s: [...(d.sessions || [])].sort(byStart) });
+let lastSig = sigOf(data), syncBusy = false, syncAgain = false, pushTimer = null, pendingRender = false;
+
+function mergeData(loc, rem) {
+  if (!rem) return loc;
+  // программа: побеждает более поздняя правка; при равенстве — серверная
+  const program = (loc.program.updatedAt || 0) > (rem.program.updatedAt || 0) ? loc.program : rem.program;
+  const m = new Map();
+  for (const s of rem.sessions || []) m.set(s.id, s);
+  for (const s of loc.sessions || []) { const r = m.get(s.id); if (!r || (s.updatedAt || s.end || 0) > (r.updatedAt || r.end || 0)) m.set(s.id, s); }
+  return { ...rem, ...loc, program, sessions: [...m.values()].sort(byStart), active: loc.active };
+}
+function softRender() {
+  const el = document.activeElement;
+  if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) { pendingRender = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => { if (pendingRender) { pendingRender = false; setTimeout(softRender, 0); } });
+function setSync(state) { if (ui.sync !== state) { ui.sync = state; if (ui.screen === 'program' || ui.screen === 'home') softRender(); } }
+
+function syncChanged() {
+  const s = sigOf(data); if (s === lastSig) return;
+  lastSig = s; sync.dirty = true; saveSync();
+  if (!sync.token) return;
+  if (ui.sync === 'ok') setSync('pending');
+  clearTimeout(pushTimer); pushTimer = setTimeout(syncNow, 1500);
+}
+function applyRemote(rev, rem) {
+  const merged = mergeData(data, rem);
+  sync.rev = rev;
+  sync.dirty = !rem || sigOf(merged) !== sigOf(rem);
+  data = merged;
+  progSigSaved = progSig();
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+  lastSig = sigOf(data);
+  saveSync();
+  if (ui.screen !== 'exercise' && ui.screen !== 'workout') softRender();
+}
+async function api(method, path, body) {
+  const r = await fetch('api/' + path, { method, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...(sync.token ? { Authorization: 'Bearer ' + sync.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined });
+  let json = {}; try { json = await r.json(); } catch (e) {}
+  return { status: r.status, json };
+}
+function loggedOut(msg) { sync.token = null; saveSync(); setSync('off'); toast(msg || 'Нужно войти заново'); }
+
+async function syncNow() {
+  clearTimeout(pushTimer);
+  if (!sync.token) return;
+  if (data.active) return; // во время тренировки не синхронизируем — отправим после неё
+  if (syncBusy) { syncAgain = true; return; }
+  syncBusy = true; setSync('saving');
+  try {
+    if (!sync.dirty) {
+      const r = await api('GET', 'data');
+      if (r.status === 401) return loggedOut();
+      if (r.status !== 200) throw new Error(r.json.error || 'HTTP ' + r.status);
+      if (r.json.rev !== sync.rev) applyRemote(r.json.rev, r.json.data);
+    }
+    for (let i = 0; i < 4 && sync.dirty; i++) {
+      const sent = sigOf(data);
+      const r = await api('PUT', 'data', { baseRev: sync.rev, data: { ...data, active: null } });
+      if (r.status === 200) { sync.rev = r.json.rev; if (sigOf(data) === sent) sync.dirty = false; else syncAgain = true; }
+      else if (r.status === 409) applyRemote(r.json.rev, r.json.data);
+      else if (r.status === 401) return loggedOut();
+      else throw new Error(r.json.error || 'HTTP ' + r.status);
+    }
+    if (!sync.dirty) sync.okAt = Date.now();
+    saveSync();
+    setSync(sync.dirty ? 'pending' : 'ok');
+  } catch (e) {
+    setSync(navigator.onLine === false ? 'offline' : 'error');
+  } finally {
+    syncBusy = false;
+    if (syncAgain) { syncAgain = false; pushTimer = setTimeout(syncNow, 300); }
+  }
+}
+
+actions.login = () => {
+  const pw = ui.syncPass; if (!pw) { toast('Введи пароль'); return false; }
+  setSync('saving');
+  api('POST', 'login', { password: pw }).then(r => {
+    if (r.status !== 200) { setSync('off'); toast(r.json.error || 'Не получилось войти'); return; }
+    // первый вход: сначала забираем серверную версию и сливаем с тем, что на телефоне
+    sync.token = r.json.token; sync.rev = null; sync.dirty = false; saveSync(); ui.syncPass = '';
+    syncNow().then(() => { if (ui.sync === 'ok') toast('Сервер подключён'); });
+  }, () => { setSync('off'); toast('Нет связи с сервером'); });
+  return false;
+};
+actions.logout = () => { sync.token = null; sync.rev = null; saveSync(); ui.sync = 'off'; };
+actions.syncNow = () => { syncNow(); return false; };
+document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.f === 'syncPass') { ev.preventDefault(); actions.login(); } });
+
+function vSync() {
+  if (!sync.token) return `<section class="card" style="gap:10px">
+      <div style="font-size:16px;font-weight:600">Сервер</div>
+      <div class="small muted">Сейчас всё хранится только в этом приложении на телефоне. Войди, чтобы программа и история хранились на сервере и не пропадали.</div>
+      <input class="textin" type="password" data-f="syncPass" value="${esc(ui.syncPass)}" autocomplete="current-password" placeholder="Пароль" aria-label="Пароль сервера">
+      <button class="big" style="height:52px;font-size:17px" data-a="login" ${ui.sync === 'saving' ? 'disabled' : ''}>${ui.sync === 'saving' ? 'Подключаю…' : 'Подключить'}</button>
+    </section>`;
+  const t = sync.okAt ? new Date(sync.okAt) : null;
+  const when = t ? (dkey(t) === dkey(Date.now()) ? 'в ' : t.getDate() + ' ' + MONTHS[t.getMonth()] + ' в ') + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
+  const text = { ok: 'Сохранено на сервере' + (when ? ' ' + when : ''), saving: 'Сохраняю на сервер…', pending: 'Сохраняю на сервер…',
+    offline: 'Нет интернета. Сохранено на телефоне, отправлю позже', error: 'Сервер не ответил. Сохранено на телефоне, отправлю позже' }[ui.sync] || '';
+  const bad = ui.sync === 'offline' || ui.sync === 'error';
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px">
+      <div class="small" style="text-align:center;color:${bad ? 'var(--danger)' : 'var(--muted)'}" role="status">${text}</div>
+      <div style="display:flex;gap:12px">${bad ? '<button class="ghost" data-a="syncNow">Повторить</button>' : ''}<button class="ghost" data-a="logout">Отключить сервер</button></div>
+    </div>`;
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+window.addEventListener('online', () => syncNow());
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+
 if (data.active) requestWake();
 render();
+syncNow();
 // re-render home at midnight / on return so the date and streak stay right
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ui.screen !== 'exercise') render(); });
 if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }

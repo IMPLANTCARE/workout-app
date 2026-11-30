@@ -84,11 +84,13 @@ textarea.textin{height:auto;padding:12px 16px;resize:vertical;font-size:15px}
 .ring .t b{font-size:64px;font-weight:800;letter-spacing:-2px;line-height:1}
 .sheet-bg{position:fixed;inset:0;background:rgba(5,10,18,.7);display:flex;align-items:flex-end;justify-content:center;z-index:10}
 .sheet{background:var(--surface);border-radius:24px 24px 0 0;padding:24px 20px calc(env(safe-area-inset-bottom) + 20px);width:100%;max-width:560px;display:flex;flex-direction:column;gap:12px}
+.lock{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px;
+  padding:calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px)}
 .pin-dots{display:flex;justify-content:center;gap:18px;padding:6px 0}
 .pin-dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--accentText)}
 .pin-dots span.on{background:var(--accentText)}
-.pin-pad{display:grid;grid-template-columns:repeat(3,72px);justify-content:center;gap:14px 22px}
-.pin-pad button{width:72px;height:72px;border-radius:50%;border:0;background:var(--surface2);font-size:28px;font-weight:500}
+.pin-pad{display:grid;grid-template-columns:repeat(3,76px);justify-content:center;gap:14px 22px}
+.pin-pad button{width:76px;height:76px;border-radius:50%;border:0;background:var(--surface2);font-size:28px;font-weight:500}
 .pin-pad button.plain{background:none;font-size:16px;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%);background:var(--surface2);color:var(--text);
   padding:12px 18px;border-radius:14px;font-size:14px;z-index:20;max-width:90vw}
@@ -314,7 +316,6 @@ function vHome() {
       <div class="muted" style="font-size:14px">Рекорд: ${best} ${plural(best, ['день', 'дня', 'дней'])}</div>
     </div>
     ${hint}
-    ${sync.token ? '' : '<button class="pill" style="border:0;text-align:left;font:inherit" data-a="nav" data-to="program">Подключи сервер, чтобы данные не пропали →</button>'}
     <div style="display:flex;flex-direction:column;gap:10px">
       <div class="small muted">Последние 12 недель · за 30 дней: ${last30}</div>
       <div class="grid" role="img" aria-label="Календарь тренировок за 12 недель">${cells}</div>
@@ -517,7 +518,7 @@ function vHistory() {
 }
 
 function render() {
-  const v = { home: vHome, workout: () => data.active ? vWorkout() : vHome(), finish: vFinish, program: vProgram, exercise: vExercise, history: vHistory }[ui.screen] || vHome;
+  const v = !sync.token ? vLock : { home: vHome, workout: () => data.active ? vWorkout() : vHome(), finish: vFinish, program: vProgram, exercise: vExercise, history: vHistory }[ui.screen] || vHome;
   const app = document.getElementById('app');
   app.innerHTML = v() + (ui.toast ? `<div class="toast" role="status">${esc(ui.toast)}</div>` : '');
   ensureTick();
@@ -631,7 +632,7 @@ function softRender() {
   render();
 }
 document.addEventListener('focusout', () => { if (pendingRender) { pendingRender = false; setTimeout(softRender, 0); } });
-function setSync(state) { if (ui.sync !== state) { ui.sync = state; if (ui.screen === 'program' || ui.screen === 'home') softRender(); } }
+function setSync(state) { if (ui.sync !== state) { ui.sync = state; if (!sync.token || ui.screen === 'program' || ui.screen === 'home') softRender(); } }
 
 function syncChanged() {
   const s = sigOf(data); if (s === lastSig) return;
@@ -658,7 +659,7 @@ async function api(method, path, body) {
   let json = {}; try { json = await r.json(); } catch (e) {}
   return { status: r.status, json };
 }
-function loggedOut(msg) { sync.token = null; saveSync(); setSync('off'); toast(msg || 'Нужно войти заново'); }
+function loggedOut(msg) { sync.token = null; saveSync(); ui.pinMsg = msg || 'Код сменился. Введи новый'; ui.sync = 'off'; softRender(); }
 
 async function syncNow() {
   clearTimeout(pushTimer);
@@ -706,33 +707,36 @@ actions.login = () => {
       ui.sync = 'off'; softRender(); return;
     }
     // первый вход: сначала забираем серверную версию и сливаем с тем, что на телефоне
-    sync.token = r.json.token; sync.rev = null; sync.dirty = false; saveSync(); ui.syncPass = '';
-    syncNow().then(() => { if (ui.sync === 'ok') toast('Сервер подключён'); });
+    sync.token = r.json.token; sync.rev = null; sync.dirty = false; saveSync(); ui.syncPass = ''; ui.pinMsg = ''; ui.screen = 'home';
+    render(); syncNow();
   }, () => { ui.syncPass = ''; ui.pinMsg = 'Нет связи с сервером'; ui.sync = 'off'; softRender(); });
   return false;
 };
-actions.logout = () => { sync.token = null; sync.rev = null; saveSync(); ui.sync = 'off'; };
+actions.logout = () => { sync.token = null; sync.rev = null; saveSync(); ui.sync = 'off'; ui.syncPass = ''; ui.pinMsg = ''; };
 actions.syncNow = () => { syncNow(); return false; };
 document.addEventListener('keydown', ev => {
-  if (sync.token || ui.screen !== 'program' || /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
+  if (sync.token || /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
   if (/^\d$/.test(ev.key)) { actions.pin({ n: ev.key }); render(); } else if (ev.key === 'Backspace') { actions.pinDel(); render(); }
 });
 
-function vSync() {
-  if (!sync.token) {
-    const busy = ui.sync === 'saving';
-    const dots = [0, 1, 2, 3].map(i => `<span class="${i < ui.syncPass.length ? 'on' : ''}"></span>`).join('');
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map(k => k === '' ? '<span></span>'
-      : k === 'del' ? `<button class="plain" data-a="pinDel" ${busy ? 'disabled' : ''} aria-label="Стереть">Стереть</button>`
-      : `<button data-a="pin" data-n="${k}" ${busy ? 'disabled' : ''}>${k}</button>`).join('');
-    return `<section class="card" style="gap:12px;align-items:stretch">
-      <div style="font-size:16px;font-weight:600">Сервер</div>
-      <div class="small muted">Сейчас всё хранится только в этом приложении на телефоне. Введи код, чтобы программа и история хранились на сервере и не пропадали.</div>
+function vLock() {
+  const busy = ui.sync === 'saving';
+  const dots = [0, 1, 2, 3].map(i => `<span class="${i < ui.syncPass.length ? 'on' : ''}"></span>`).join('');
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map(k => k === '' ? '<span></span>'
+    : k === 'del' ? `<button class="plain" data-a="pinDel" ${busy || !ui.syncPass ? 'disabled' : ''} aria-label="Стереть">Стереть</button>`
+    : `<button data-a="pin" data-n="${k}" ${busy ? 'disabled' : ''}>${k}</button>`).join('');
+  return `<main class="lock">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:14px">
+      <span style="color:var(--accent)">${svg(I.flame, 40)}</span>
+      <div style="font-size:22px;font-weight:700">Введите код</div>
       <div class="pin-dots" role="status" aria-label="Введено цифр: ${ui.syncPass.length} из 4">${dots}</div>
-      <div class="small" style="text-align:center;min-height:18px;color:${ui.pinMsg ? 'var(--danger)' : 'var(--muted)'}">${busy ? 'Подключаю…' : esc(ui.pinMsg || 'Код из 4 цифр')}</div>
-      <div class="pin-pad">${keys}</div>
-    </section>`;
-  }
+      <div class="small" style="text-align:center;min-height:18px;color:${ui.pinMsg ? 'var(--danger)' : 'var(--muted)'}">${busy ? 'Вхожу…' : esc(ui.pinMsg || '')}</div>
+    </div>
+    <div class="pin-pad">${keys}</div>
+  </main>`;
+}
+function vSync() {
+  if (!sync.token) return '';
   const t = sync.okAt ? new Date(sync.okAt) : null;
   const when = t ? (dkey(t) === dkey(Date.now()) ? 'в ' : t.getDate() + ' ' + MONTHS[t.getMonth()] + ' в ') + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
   const text = { ok: 'Сохранено на сервере' + (when ? ' ' + when : ''), saving: 'Сохраняю на сервер…', pending: 'Сохраняю на сервер…',
@@ -740,7 +744,7 @@ function vSync() {
   const bad = ui.sync === 'offline' || ui.sync === 'error';
   return `<div style="display:flex;flex-direction:column;align-items:center;gap:2px">
       <div class="small" style="text-align:center;color:${bad ? 'var(--danger)' : 'var(--muted)'}" role="status">${text}</div>
-      <div style="display:flex;gap:12px">${bad ? '<button class="ghost" data-a="syncNow">Повторить</button>' : ''}<button class="ghost" data-a="logout">Отключить сервер</button></div>
+      <div style="display:flex;gap:12px">${bad ? '<button class="ghost" data-a="syncNow">Повторить</button>' : ''}<button class="ghost" data-a="logout">Выйти</button></div>
     </div>`;
 }
 

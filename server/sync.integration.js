@@ -22,7 +22,7 @@ function device(base, store) {
   const type = (sel, v) => { const el = q(sel); el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
   const db = () => JSON.parse(w.localStorage.getItem('spina-v1'));
   const meta = () => JSON.parse(w.localStorage.getItem('spina-sync') || '{}');
-  const login = async pin => { go('program'); for (const n of pin) click([...doc.querySelectorAll('[data-a=pin]')].find(b => b.dataset.n === n)); await sleep(400); };
+  const login = async pin => { for (const n of pin) click([...doc.querySelectorAll('[data-a=pin]')].find(b => b.dataset.n === n)); await sleep(400); if (doc.querySelector('[data-a=nav]')) go('program'); };
   const refocus = async () => { w.document.dispatchEvent(new w.Event('visibilitychange')); await sleep(400); };
   return { w, doc, q, click, go, type, db, meta, login, refocus, text: () => doc.body.textContent, store: () => ({ 'spina-v1': w.localStorage.getItem('spina-v1'), 'spina-sync': w.localStorage.getItem('spina-sync') }) };
 }
@@ -34,7 +34,7 @@ function device(base, store) {
   const legacyA = { v: 1, program: { blocks: [{ id: 'b1', name: 'Мой блок', rounds: 7, exercises: [{ id: 'e1', name: 'Мост', type: 'reps', target: 15, perSide: true, note: '' }] }] },
     sessions: [{ id: 's1', date: '2026-11-28', start: 1000, end: 2000, blocksDone: 1, blocksTotal: 1, pain: 3 }], active: null };
   const A = device(base, { 'spina-v1': JSON.stringify(legacyA) });
-  assert.match(A.text(), /Подключи сервер/, 'на главной есть подсказка подключить');
+  assert.match(A.text(), /Введите код/, 'без входа сразу экран кода'); assert.equal(A.q('[data-a=nav]'), null, 'приложение закрыто до входа');
 
   await A.login('0000'); assert.match(A.text(), /Неверный код/); assert.equal(A.meta().token, null);
   await A.login('1234');
@@ -78,6 +78,7 @@ function device(base, store) {
   A2.click('[data-a=syncNow]'); await sleep(500);
   assert.match(A2.text(), /Сохранено на сервере/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(DIR, 'data.json'))).data.program.blocks[0].rounds, rounds);
+  A2.click('[data-a=logout]'); assert.match(A2.text(), /Введите код/, 'после выхода снова экран кода');
   srv2.close();
   console.log('ВСЕ ПРОВЕРКИ ПРОШЛИ');
   process.exit(0);

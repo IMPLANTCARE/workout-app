@@ -1,5 +1,5 @@
 fit.implantcare.online {
-	encode gzip
+	encode zstd gzip
 	@hidden path /.git /.git/* /server/* /deploy/* /docs/*
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8787
@@ -9,6 +9,8 @@ fit.implantcare.online {
 	}
 	handle {
 		root * /var/www/fit
+		header /sw.js Cache-Control "no-cache"
+		try_files {path} /index.html
 		file_server
 	}
 }

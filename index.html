@@ -84,6 +84,12 @@ textarea.textin{height:auto;padding:12px 16px;resize:vertical;font-size:15px}
 .ring .t b{font-size:64px;font-weight:800;letter-spacing:-2px;line-height:1}
 .sheet-bg{position:fixed;inset:0;background:rgba(5,10,18,.7);display:flex;align-items:flex-end;justify-content:center;z-index:10}
 .sheet{background:var(--surface);border-radius:24px 24px 0 0;padding:24px 20px calc(env(safe-area-inset-bottom) + 20px);width:100%;max-width:560px;display:flex;flex-direction:column;gap:12px}
+.pin-dots{display:flex;justify-content:center;gap:18px;padding:6px 0}
+.pin-dots span{width:14px;height:14px;border-radius:50%;border:2px solid var(--accentText)}
+.pin-dots span.on{background:var(--accentText)}
+.pin-pad{display:grid;grid-template-columns:repeat(3,72px);justify-content:center;gap:14px 22px}
+.pin-pad button{width:72px;height:72px;border-radius:50%;border:0;background:var(--surface2);font-size:28px;font-weight:500}
+.pin-pad button.plain{background:none;font-size:16px;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 24px);transform:translateX(-50%);background:var(--surface2);color:var(--text);
   padding:12px 18px;border-radius:14px;font-size:14px;z-index:20;max-width:90vw}
 .pain{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
@@ -577,7 +583,6 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('input', ev => {
   const t = ev.target, f = t.dataset && t.dataset.f; if (!f) return;
-  if (f === 'syncPass') { ui.syncPass = t.value; return; }
   if (f === 'blockName') { const b = blocks().find(b => b.id === t.dataset.b); if (b) b.name = t.value; }
   else { const { e } = findEx(); if (!e) return;
     if (f === 'exName') e.name = t.value;
@@ -687,28 +692,47 @@ async function syncNow() {
   }
 }
 
+ui.pinMsg = '';
+actions.pin = d => { if (ui.sync === 'saving' || ui.syncPass.length >= 4) return false; ui.syncPass += d.n; ui.pinMsg = ''; if (ui.syncPass.length === 4) { render(); actions.login(); return false; } };
+actions.pinDel = () => { ui.syncPass = ui.syncPass.slice(0, -1); };
 actions.login = () => {
-  const pw = ui.syncPass; if (!pw) { toast('Введи пароль'); return false; }
+  const pw = ui.syncPass; if (pw.length !== 4) return false;
   setSync('saving');
   api('POST', 'login', { password: pw }).then(r => {
-    if (r.status !== 200) { setSync('off'); toast(r.json.error || 'Не получилось войти'); return; }
+    if (r.status !== 200) {
+      ui.syncPass = '';
+      ui.pinMsg = r.status === 401 ? (r.json.left ? 'Неверный код. Осталось попыток до паузы: ' + r.json.left : 'Неверный код. Вход закрыт на час') : (r.json.error || 'Не получилось войти');
+      try { navigator.vibrate && navigator.vibrate(200); } catch (e) {}
+      ui.sync = 'off'; softRender(); return;
+    }
     // первый вход: сначала забираем серверную версию и сливаем с тем, что на телефоне
     sync.token = r.json.token; sync.rev = null; sync.dirty = false; saveSync(); ui.syncPass = '';
     syncNow().then(() => { if (ui.sync === 'ok') toast('Сервер подключён'); });
-  }, () => { setSync('off'); toast('Нет связи с сервером'); });
+  }, () => { ui.syncPass = ''; ui.pinMsg = 'Нет связи с сервером'; ui.sync = 'off'; softRender(); });
   return false;
 };
 actions.logout = () => { sync.token = null; sync.rev = null; saveSync(); ui.sync = 'off'; };
 actions.syncNow = () => { syncNow(); return false; };
-document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.f === 'syncPass') { ev.preventDefault(); actions.login(); } });
+document.addEventListener('keydown', ev => {
+  if (sync.token || ui.screen !== 'program' || /^(INPUT|TEXTAREA)$/.test(ev.target.tagName)) return;
+  if (/^\d$/.test(ev.key)) { actions.pin({ n: ev.key }); render(); } else if (ev.key === 'Backspace') { actions.pinDel(); render(); }
+});
 
 function vSync() {
-  if (!sync.token) return `<section class="card" style="gap:10px">
+  if (!sync.token) {
+    const busy = ui.sync === 'saving';
+    const dots = [0, 1, 2, 3].map(i => `<span class="${i < ui.syncPass.length ? 'on' : ''}"></span>`).join('');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map(k => k === '' ? '<span></span>'
+      : k === 'del' ? `<button class="plain" data-a="pinDel" ${busy ? 'disabled' : ''} aria-label="Стереть">Стереть</button>`
+      : `<button data-a="pin" data-n="${k}" ${busy ? 'disabled' : ''}>${k}</button>`).join('');
+    return `<section class="card" style="gap:12px;align-items:stretch">
       <div style="font-size:16px;font-weight:600">Сервер</div>
-      <div class="small muted">Сейчас всё хранится только в этом приложении на телефоне. Войди, чтобы программа и история хранились на сервере и не пропадали.</div>
-      <input class="textin" type="password" data-f="syncPass" value="${esc(ui.syncPass)}" autocomplete="current-password" placeholder="Пароль" aria-label="Пароль сервера">
-      <button class="big" style="height:52px;font-size:17px" data-a="login" ${ui.sync === 'saving' ? 'disabled' : ''}>${ui.sync === 'saving' ? 'Подключаю…' : 'Подключить'}</button>
+      <div class="small muted">Сейчас всё хранится только в этом приложении на телефоне. Введи код, чтобы программа и история хранились на сервере и не пропадали.</div>
+      <div class="pin-dots" role="status" aria-label="Введено цифр: ${ui.syncPass.length} из 4">${dots}</div>
+      <div class="small" style="text-align:center;min-height:18px;color:${ui.pinMsg ? 'var(--danger)' : 'var(--muted)'}">${busy ? 'Подключаю…' : esc(ui.pinMsg || 'Код из 4 цифр')}</div>
+      <div class="pin-pad">${keys}</div>
     </section>`;
+  }
   const t = sync.okAt ? new Date(sync.okAt) : null;
   const when = t ? (dkey(t) === dkey(Date.now()) ? 'в ' : t.getDate() + ' ' + MONTHS[t.getMonth()] + ' в ') + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
   const text = { ok: 'Сохранено на сервере' + (when ? ' ' + when : ''), saving: 'Сохраняю на сервер…', pending: 'Сохраняю на сервер…',

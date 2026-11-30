@@ -14,7 +14,7 @@ const req = (m, u, b, tok) => fetch(base + u, { method: m, headers: { 'Content-T
   .then(async r => ({ status: r.status, json: await r.json() }));
 const sample = n => ({ v: 1, program: { updatedAt: n, blocks: [] }, sessions: [], active: { x: 1 } });
 
-test.before(async () => { setPass('secret-1'); srv = await start(0, '127.0.0.1'); base = 'http://127.0.0.1:' + srv.address().port; });
+test.before(async () => { setPass('1111'); srv = await start(0, '127.0.0.1'); base = 'http://127.0.0.1:' + srv.address().port; });
 test.after(() => srv.close());
 
 test('без входа данные не отдаются', async () => {
@@ -24,7 +24,7 @@ test('без входа данные не отдаются', async () => {
 
 test('вход, запись, конфликт версий', async () => {
   assert.equal((await req('POST', '/api/login', { password: 'nope' })).status, 401);
-  const { json: { token } } = await req('POST', '/api/login', { password: 'secret-1' });
+  const { json: { token } } = await req('POST', '/api/login', { password: '1111' });
   assert.match(token, /^[0-9a-f]{64}$/);
   assert.deepEqual((await req('GET', '/api/data', null, token)).json, { rev: 0, data: null });
   assert.deepEqual((await req('PUT', '/api/data', { baseRev: 0, data: sample(1) }, token)).json, { rev: 1 });
@@ -38,12 +38,26 @@ test('вход, запись, конфликт версий', async () => {
 });
 
 test('новый пароль сбрасывает старые входы', async () => {
-  const { json: { token } } = await req('POST', '/api/login', { password: 'secret-1' });
-  setPass('secret-2');
+  const { json: { token } } = await req('POST', '/api/login', { password: '1111' });
+  setPass('2222');
   assert.equal((await req('GET', '/api/data', null, token)).status, 401);
 });
 
-test('после 10 неудач — пауза', async () => {
-  for (let i = 0; i < 10; i++) await req('POST', '/api/login', { password: 'x' + i });
-  assert.equal((await req('POST', '/api/login', { password: 'secret-2' })).status, 429);
+test('5 неверных подряд — пауза; удачный вход сбрасывает счётчик', async () => {
+  setPass('2222');
+  for (let i = 0; i < 4; i++) assert.equal((await req('POST', '/api/login', { password: '000' + i })).status, 401);
+  assert.equal((await req('POST', '/api/login', { password: '2222' })).status, 200);
+  for (let i = 0; i < 4; i++) await req('POST', '/api/login', { password: '000' + i });
+  const fifth = await req('POST', '/api/login', { password: '0009' });
+  assert.equal(fifth.status, 401); assert.equal(fifth.json.left, 0);
+  assert.equal((await req('POST', '/api/login', { password: '2222' })).status, 429, 'даже верный код ждёт паузу');
+});
+
+test('50 неверных — вход закрыт до нового кода', async () => {
+  setPass('3333');
+  fs.writeFileSync(path.join(DIR, 'lock.json'), JSON.stringify({ streak: 49, total: 49, until: 0 }));
+  assert.equal((await req('POST', '/api/login', { password: '0000' })).status, 401);
+  assert.equal((await req('POST', '/api/login', { password: '3333' })).status, 423);
+  setPass('3333');
+  assert.equal((await req('POST', '/api/login', { password: '3333' })).status, 200);
 });

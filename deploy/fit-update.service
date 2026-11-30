@@ -1,0 +1,6 @@
+[Unit]
+Description=Spina: pull updates from GitHub
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /var/www/fit/deploy/update.sh

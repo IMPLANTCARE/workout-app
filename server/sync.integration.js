@@ -22,13 +22,13 @@ function device(base, store) {
   const type = (sel, v) => { const el = q(sel); el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); };
   const db = () => JSON.parse(w.localStorage.getItem('spina-v1'));
   const meta = () => JSON.parse(w.localStorage.getItem('spina-sync') || '{}');
-  const login = async pw => { go('program'); type('[data-f=syncPass]', pw); click('[data-a=login]'); await sleep(400); };
+  const login = async pin => { go('program'); for (const n of pin) click([...doc.querySelectorAll('[data-a=pin]')].find(b => b.dataset.n === n)); await sleep(400); };
   const refocus = async () => { w.document.dispatchEvent(new w.Event('visibilitychange')); await sleep(400); };
   return { w, doc, q, click, go, type, db, meta, login, refocus, text: () => doc.body.textContent, store: () => ({ 'spina-v1': w.localStorage.getItem('spina-v1'), 'spina-sync': w.localStorage.getItem('spina-sync') }) };
 }
 
 (async () => {
-  setPass('pw-1');
+  setPass('1234');
   const srv = await start(0, '127.0.0.1'); const base = 'http://127.0.0.1:' + srv.address().port;
   // «иконка»: данные из первой версии — своя программа и одна тренировка
   const legacyA = { v: 1, program: { blocks: [{ id: 'b1', name: 'Мой блок', rounds: 7, exercises: [{ id: 'e1', name: 'Мост', type: 'reps', target: 15, perSide: true, note: '' }] }] },
@@ -36,8 +36,8 @@ function device(base, store) {
   const A = device(base, { 'spina-v1': JSON.stringify(legacyA) });
   assert.match(A.text(), /Подключи сервер/, 'на главной есть подсказка подключить');
 
-  await A.login('wrong'); assert.match(A.text(), /Неверный пароль/); assert.equal(A.meta().token, null);
-  await A.login('pw-1');
+  await A.login('0000'); assert.match(A.text(), /Неверный код/); assert.equal(A.meta().token, null);
+  await A.login('1234');
   assert.match(A.text(), /Сохранено на сервере/, 'A: статус ok');
   let srvData = JSON.parse(fs.readFileSync(path.join(DIR, 'data.json'))).data;
   assert.equal(srvData.program.blocks[0].name, 'Мой блок'); assert.equal(srvData.sessions.length, 1);
@@ -45,7 +45,7 @@ function device(base, store) {
   // «Safari»: копия первой версии со своей тренировкой и программой по умолчанию из прошлого
   const B = device(base, { 'spina-v1': JSON.stringify({ v: 1, program: { blocks: [{ id: 'x', name: 'Блок A', rounds: 5, exercises: [] }] },
     sessions: [{ id: 's2', date: '2026-11-27', start: 500, end: 900, blocksDone: 1, blocksTotal: 2, pain: 5 }], active: null }) });
-  await B.login('pw-1');
+  await B.login('1234');
   assert.equal(B.db().program.blocks[0].name, 'Мой блок', 'B получил программу A (при равенстве побеждает сервер)');
   assert.deepEqual(B.db().sessions.map(s => s.id), ['s2', 's1'], 'B: тренировки объединены');
 
